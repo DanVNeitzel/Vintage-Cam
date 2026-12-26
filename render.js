@@ -1,8 +1,16 @@
 // A prévia e a exportação usam o mesmo pipeline. As coordenadas são relativas
 // ao tamanho do quadro para preservar posição e intensidade dos efeitos.
-export const canvas=()=>document.createElement('canvas');
-export const asBlob=(c,q=.95)=>new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error('Sem memória para gerar o JPEG.')),'image/jpeg',q));
+export const canvas=()=>typeof document==='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas');
+export function asBlob(c,quality=.95){
+ if(c.convertToBlob)return c.convertToBlob({type:'image/jpeg',quality});
+ return new Promise((resolve,reject)=>c.toBlob(blob=>blob?resolve(blob):reject(Error('Sem memória para gerar o JPEG.')),'image/jpeg',quality));
+}
 const scale=canvas();
+export const noteFonts=[
+ {family:'Hand',weight:'400',file:'Caveat_400Regular.woff',size:1},
+ {family:'Fraunces',weight:'700',file:'Fraunces_700Bold.woff',size:.78},
+ {family:'Hand',weight:'700',file:'Caveat_700Bold.woff',size:1}
+];
 function seeded(seed){
  let n=seed;
  return ()=>((n=Math.imul(n,1664525)+1013904223>>>0)/4294967296);
@@ -43,9 +51,19 @@ function particles(g,w,h,p){
  }
  g.restore();
 }
+let dustLayer,dustKey;
+function previewParticles(g,w,h,p){
+ if(!p.dust)return;
+ const key=`${w}/${h}/${p.dustStyle}/${p.dust}`;
+ if(key!==dustKey){
+  dustLayer??=canvas();dustLayer.width=w;dustLayer.height=h;
+  particles(dustLayer.getContext('2d'),w,h,p);dustKey=key;
+ }
+ g.drawImage(dustLayer,0,0);
+}
 const grains=Float32Array.from({length:65536},(r=>()=>r()+r()+r()-1.5)(seeded(35)));
 let rowDistances;
-function develop(g,x,y,w,h,p,seed){
+function* develop(g,x,y,w,h,p,seed,strip){
  const {ev,brightness,contrast,noise,vignette,sat,warm,tint,fade,amber}=p;
  if(!amber&&!ev&&!brightness&&contrast===100&&!noise&&!vignette&&sat===100&&!warm&&!tint&&!fade)return;
  const gain=2**ev*contrast/100,offset=(1-contrast/100)*127.5+brightness*2.05;
@@ -57,8 +75,8 @@ function develop(g,x,y,w,h,p,seed){
  }
  const rx=rowDistances;
  // Faixas limitam o consumo de memória em telefones.
- for(let row=0;row<h;row+=256){
-  let rows=Math.min(256,h-row),im=g.getImageData(x,y+row,w,rows),a=im.data;
+ for(let row=0;row<h;row+=strip){
+  let rows=Math.min(strip,h-row),im=g.getImageData(x,y+row,w,rows),a=im.data;
   for(let j=0,m=0;j<rows;j++){
    const ry=(2*(row+j)/h-1)**2*.5;
    for(let i=0;i<w;i++,m+=4){
@@ -77,11 +95,12 @@ function develop(g,x,y,w,h,p,seed){
    }
   }
   g.putImageData(im,x,y+row);
+  yield;
  }
 }
-export function render(target,src,state,limit,seed=0){
+function* draw(target,src,state,limit,seed,strip,preview){
  let {params:p,ratio,mirror,frame,note}=state;
- let sw=src.videoWidth||src.naturalWidth||src.width,sh=src.videoHeight||src.naturalHeight||src.height;
+ let sw=src.videoWidth||src.displayWidth||src.naturalWidth||src.width,sh=src.videoHeight||src.displayHeight||src.naturalHeight||src.height;
  if(!sw||!sh)return;
  let [a,b]=ratio.split(':').map(Number),aspect=a/b||sw/sh;
  let cw=Math.min(sw,sh*aspect),ch=cw/aspect;
@@ -91,26 +110,56 @@ export function render(target,src,state,limit,seed=0){
  let W=w+2*pad,H=h+pad+foot;
  if(target.width!==W||target.height!==H){target.width=W;target.height=H}
  let g=target.getContext('2d',{willReadFrequently:true,alpha:false});
- if(frame||!src.videoWidth){g.fillStyle='#f8f3e9';g.fillRect(0,0,W,H)}
+ const opaque=src.videoWidth||src.displayWidth;
+ if(frame||!opaque){g.fillStyle='#f8f3e9';g.fillRect(0,0,W,H)}
  g.save();g.translate(pad,pad);
  if(mirror){g.translate(w,0);g.scale(-1,1)}
  if(p.blur){
   let size=1+p.blur*.00029*Math.min(w,h);
   const width=Math.max(1,Math.round(w/size)),height=Math.max(1,Math.round(h/size));
-  if(scale.width!==width||scale.height!==height){scale.width=width;scale.height=height}
-  else if(!src.videoWidth)scale.getContext('2d').clearRect(0,0,width,height);
-  scale.getContext('2d').drawImage(src,(sw-cw)/2,(sh-ch)/2,cw,ch,0,0,scale.width,scale.height);
-  g.imageSmoothingEnabled=true;g.drawImage(scale,0,0,w,h);
+  const layer=width*height>1000000?canvas():scale;
+  if(layer.width!==width||layer.height!==height){layer.width=width;layer.height=height}
+  else if(!opaque)layer.getContext('2d').clearRect(0,0,width,height);
+  layer.getContext('2d').drawImage(src,(sw-cw)/2,(sh-ch)/2,cw,ch,0,0,width,height);
+  g.imageSmoothingEnabled=true;g.drawImage(layer,0,0,w,h);
+  if(layer!==scale)layer.width=layer.height=1;
  }else g.drawImage(src,(sw-cw)/2,(sh-ch)/2,cw,ch,0,0,w,h);
  g.restore();
- develop(g,pad,pad,w,h,p,seed);
- if(p.leak||p.dust){g.save();g.translate(pad,pad);light(g,w,h,p);particles(g,w,h,p);g.restore()}
+ yield* develop(g,pad,pad,w,h,p,seed,strip);
+ if(p.leak||p.dust){
+  g.save();g.translate(pad,pad);light(g,w,h,p);
+  if(preview)previewParticles(g,w,h,p);else particles(g,w,h,p);
+  g.restore();
+ }
  if(frame&&note.text){
   let px=w*(.035+note.size*.00115);
-  g.font=['400 '+px+'px Hand,cursive','700 '+px*.78+'px Fraunces,serif','700 '+px+'px Hand,cursive'][note.font];
+  const {family,weight,size}=noteFonts[note.font];
+  g.font=`${weight} ${px*size}px ${family},${note.font===1?'serif':'cursive'}`;
   g.fillStyle=['#53463f','#263c52','#945567'][note.ink];g.textAlign='center';g.textBaseline='middle';
   let tw=Math.min(w,g.measureText(note.text).width);
   let nx=Math.min(W-pad-tw/2,Math.max(tw/2+pad,W*note.x/100));
   g.fillText(note.text,nx,pad+h+px/2+note.y/100*(foot-px),w);
  }
+}
+export function render(target,src,state,limit,seed=0,preview=false){
+ for(const strip of draw(target,src,state,limit,seed,256,preview)){/* Renderiza no mesmo quadro. */}
+}
+export async function renderInBatches(target,src,state,limit){
+ let start=performance.now();
+ for(const strip of draw(target,src,state,limit,0,64,false)){
+  if(performance.now()-start>=8){
+   await new Promise(resolve=>setTimeout(resolve,0));
+   start=performance.now();
+  }
+ }
+}
+export async function encodeJpegs(image){
+ const thumb=canvas(),scale=Math.min(1,420/Math.max(image.width,image.height));
+ thumb.width=Math.max(1,Math.floor(image.width*scale));thumb.height=Math.max(1,Math.floor(image.height*scale));
+ thumb.getContext('2d').drawImage(image,0,0,thumb.width,thumb.height);
+ try{
+  const [blob,thumbnail]=await Promise.all([asBlob(image),asBlob(thumb,.82)]);
+  if(blob.type!=='image/jpeg'||thumbnail.type!=='image/jpeg')throw Error('Não foi possível gerar o JPEG.');
+  return {blob,thumb:thumbnail};
+ }finally{thumb.width=thumb.height=1}
 }

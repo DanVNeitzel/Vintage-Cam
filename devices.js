@@ -11,7 +11,7 @@ export async function start(facing,manual,strict=false){
  if(!navigator.mediaDevices?.getUserMedia)throw Error('Abra em HTTPS num navegador com acesso à câmera.');
  const open=async(id,exact)=>{
   const sel=id?{deviceId:{exact:id}}:{facingMode:exact?{exact:facing}:{ideal:facing}};
-  let s=await navigator.mediaDevices.getUserMedia({audio:false,video:{...sel,width:{ideal:4096},height:{ideal:3072},resizeMode:{ideal:'none'}}});
+  let s=await navigator.mediaDevices.getUserMedia({audio:false,video:{...sel,width:{ideal:4096},height:{ideal:3072},frameRate:{ideal:24},resizeMode:{ideal:'none'}}});
   if(ticket!==serial){s.getTracks().forEach(t=>t.stop());throw Error('Interrompido')}
   stream=s;return current();
  };

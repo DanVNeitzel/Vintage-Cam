@@ -15,6 +15,10 @@
 <div class="row actions"><button class="pill" id="import" aria-label="Importar foto"><i data-icon="add"></i><span>Importar foto</span></button><button class="circle" id="settings" aria-label="Configurações"><i data-icon="settings"></i></button></div>
 </div></header>
 <main class="wrap">
+<aside id="updateBanner" aria-labelledby="updateTitle" hidden>
+<strong id="updateTitle" role="status">Nova versão disponível</strong>
+<button id="applyUpdate" class="primary">Atualizar agora</button>
+</aside>
 <aside id="installBanner" aria-labelledby="installTitle" hidden>
 <div><strong id="installTitle">Instale o Vintage Cam</strong><small>Acesse pela tela inicial do celular.</small></div>
 <button id="installAction" class="primary">Como instalar</button>
@@ -26,7 +30,7 @@
 <input type="file" accept="image/*" id="file" hidden>
 <section id="studio" hidden>
 <div id="studioBar"><button id="back" class="circle" aria-label="Voltar"><i data-icon="back"></i></button><button id="model"></button><button class="circle" id="custom" aria-label="Importar outra foto"><i data-icon="add"></i></button></div>
-<div id="view"><canvas id="screen" aria-label="Prévia com efeitos"></canvas><div id="message"></div><strong id="countdown"></strong></div>
+<div id="view"><canvas id="screen" aria-label="Prévia com efeitos"></canvas><div id="message"></div><strong id="countdown"></strong><span id="captureStatus" role="status" hidden>Processando foto…</span></div>
 <div id="desk"><div id="effects" class="strip"></div><div id="panel" hidden></div><div id="options" class="strip"></div><div id="film" hidden></div><div id="triggers"></div></div>
 </section>
 <video muted playsinline autoplay id="video"></video>

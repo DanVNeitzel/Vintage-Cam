@@ -106,6 +106,7 @@ Para comparar uma alteração, abra a mesma foto de demonstração antes e depoi
 | [devices.js](./devices.js) | Acesso à câmera e seleção de lentes |
 | [presets.js](./presets.js) | Catálogo e ajustes de cada modelo |
 | [render.js](./render.js) | Processamento no Canvas, efeitos, moldura e exportação JPEG |
+| [photo.js](./photo.js) e [photo-worker.js](./photo-worker.js) | Processamento de fotos e prévias em segundo plano |
 | [icons.js](./icons.js) | Ícones dos controles |
 | [manifest.webmanifest](./manifest.webmanifest) | Nome, ícones e modo de exibição do aplicativo instalado |
 | [sw.js](./sw.js) | Service worker e atualização do cache offline |
@@ -114,10 +115,13 @@ Para comparar uma alteração, abra a mesma foto de demonstração antes e depoi
 
 Após editar os arquivos do app, execute `node scripts/update-cache.mjs` com Node.js 22 ou mais recente para atualizar a lista e a versão do cache conforme o conteúdo dos arquivos. Execute `node scripts/update-cache.mjs --check` para conferir se a publicação está pronta. Adicione novos arquivos essenciais à lista `core` do script. Publique `sw-assets.js` junto com os demais arquivos. Se faltar um recurso no servidor durante a atualização, o navegador mantém a versão offline anterior e as fotos da galeria.
 
+O app verifica atualizações ao abrir, ao voltar para a tela, ao reconectar e a cada minuto enquanto está visível. Quando os arquivos da nova versão estiverem prontos, aparece **Nova versão disponível**. Toque em **Atualizar agora** para recarregar o app. Quem estiver usando uma versão anterior a esse aviso precisa reabrir o app para receber o novo fluxo.
+
 ## Limites da câmera
 
 - Esta versão captura somente fotos. O visor usa o fluxo de vídeo da câmera para gerar o JPEG.
 - A seleção automática compara a resolução das lentes que o navegador identifica como pertencentes ao mesmo lado do aparelho. Em caso de empate, mantém a lente padrão. A engrenagem do visor permite conferir a resolução e escolher outra lente.
 - A câmera frontal salva a imagem espelhada, como aparece no visor. Quando o LED está indisponível, o flash usa a tela.
 - O visor adapta a resolução e a frequência da prévia à velocidade do aparelho. No editor, a prévia usa resolução reduzida enquanto você move um controle e volta à resolução normal ao soltar. A resolução do JPEG é calculada separadamente.
+- O app gera o JPEG e a miniatura em segundo plano nos navegadores compatíveis. Enquanto salva a foto, mantém o visor com filtro em movimento em resolução reduzida e mostra **Processando foto…**.
 - A área fotográfica é limitada a 4.096 pixels no maior lado e a 12 MP sem moldura ou 9,5 MP com moldura. A resolução final também depende da câmera e do recorte escolhido.

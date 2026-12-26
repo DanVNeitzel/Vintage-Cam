@@ -1,6 +1,7 @@
 import {cameras,cameraById,catalogCameras,originalPresetId} from './presets.js';
 import {icon} from './icons.js';
-import {canvas,asBlob,render} from './render.js';
+import {canvas,render} from './render.js';
+import {encodePhoto,filterVideoFrame,preparePhotoWorker} from './photo.js';
 import * as devices from './devices.js';
 const $=id=>document.getElementById(id),content=$('content'),sheet=$('sheet'),studio=$('studio'),screen=$('screen'),video=$('video');
 const get=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('vc-'+key))??fallback}catch{return fallback}};
@@ -28,6 +29,13 @@ function modal(title,body){
 }
 sheet.onclick=e=>{if(e.target===sheet){let r=sheet.getBoundingClientRect();if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)close()}};
 sheet.addEventListener('cancel',e=>{e.preventDefault();close()});
+document.addEventListener('touchmove',e=>{
+ if(e.touches.length>1&&e.cancelable)e.preventDefault();
+},{passive:false});
+// O Safari também pode tratar a pinça como um gesto próprio.
+for(const type of ['gesturestart','gesturechange']){
+ document.addEventListener(type,e=>{if(e.cancelable)e.preventDefault()},{passive:false});
+}
 let last=get('model',0),favorites=get('likes',[]),liked=false,page='catalog',selecting=false;
 if(!cameraById.has(last)||last===originalPresetId)last=catalogCameras[0].id;
 let selected=new Set(),grid=get('grid',3),newest=get('newest',true),generation=0,thumbnailObserver;
@@ -83,10 +91,8 @@ async function readPhoto(id,small=false){
  if(!r&&small)r=await cache?.match(keyOf(id));
  if(!r)throw Error('Foto indisponível');return r.blob();
 }
-async function savePhoto(c,id){
- const mini=canvas(),k=Math.min(1,420/Math.max(c.width,c.height));mini.width=c.width*k;mini.height=c.height*k;
- mini.getContext('2d').drawImage(c,0,0,mini.width,mini.height);
- let blob=await asBlob(c),thumb=await asBlob(mini,.82),key=Date.now()+'-'+id;
+async function savePhoto({blob,thumb},id){
+ const key=Date.now()+'-'+id;
  try{
   const cache=await storage();
   await cache.put(keyOf(key),new Response(blob));
@@ -162,12 +168,56 @@ async function inspect(id){
   const blob=await readPhoto(id);
   if(version!==dialogVersion)return;
   const file=new File([blob],'VintageCam.jpg',{type:'image/jpeg'});
-  modal(photoName(id),`<img class="full" alt="Foto selecionada"><div class="row wraprow">
+  modal(photoName(id),`<div class="photoPreview"><img class="full" alt="Foto selecionada" draggable="false"></div><div class="row wraprow">
   ${button('save','down','Baixar','primary')}${button('edit','edit','Editar')}${navigator.canShare?.({files:[file]})?button('share','share','','circle','Compartilhar'):''}${button('erase','delete','','circle','Excluir')}</div>`);
-  detailUrl=URL.createObjectURL(blob);sheet.querySelector('.full').src=detailUrl;
+  const image=sheet.querySelector('.full');
+  detailUrl=URL.createObjectURL(blob);image.src=detailUrl;
+  zoomPhoto(image.parentElement,image);
   $('save').onclick=()=>download(blob,id);$('erase').onclick=()=>confirmDelete([id]);
   $('edit').onclick=()=>importPhoto(blob);if($('share'))$('share').onclick=()=>navigator.share({files:[file]}).catch(()=>{});
  }catch{toast('Não foi possível abrir a foto.')}
+}
+function zoomPhoto(view,image){
+ const touches=new Map();
+ const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
+ let scale=1,left=0,top=0,anchor;
+ function gesture(){
+  const [a,b]=touches.values();
+  if(!a)return null;
+  if(!b)return {x:a.clientX,y:a.clientY,distance:0};
+  return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,
+   distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+ }
+ function rebase(){
+  const center=gesture();
+  anchor=center&&{...center,scale,left,top};
+ }
+ view.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='touch'||touches.size===2)return;
+  touches.set(e.pointerId,e);
+  view.setPointerCapture(e.pointerId);rebase();
+ });
+ view.addEventListener('pointermove',e=>{
+  const last=touches.get(e.pointerId);
+  if(!last)return;
+  touches.set(e.pointerId,e);
+  const point=gesture();
+  if(!point.distance&&scale===1){
+   sheet.scrollTop-=e.clientY-last.clientY;
+   return;
+  }
+  scale=point.distance?clamp(anchor.scale*point.distance/anchor.distance,1,4):anchor.scale;
+  const rect=view.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+  const ratio=scale/anchor.scale;
+  const maxX=Math.max(0,(image.offsetWidth*scale-view.clientWidth)/2);
+  const maxY=Math.max(0,(image.offsetHeight*scale-view.clientHeight)/2);
+  left=clamp(point.x-cx-(anchor.x-cx-anchor.left)*ratio,-maxX,maxX);
+  top=clamp(point.y-cy-(anchor.y-cy-anchor.top)*ratio,-maxY,maxY);
+  image.style.transform=`translate(${left}px,${top}px) scale(${scale})`;
+ });
+ for(const type of ['pointerup','pointercancel','lostpointercapture']){
+  view.addEventListener(type,e=>{if(touches.delete(e.pointerId))rebase()});
+ }
 }
 async function demo(id){
  const img=new Image();img.src='./images/demo.jpg';
@@ -175,7 +225,10 @@ async function demo(id){
 }
 let state,source,active='',facing='environment',session=0,busy=false,flash=false,timer=0,lastShotUrl;
 let previewFrame,videoFrame,editorSettle,lastPreviewTime=-Infinity,lastVideoTime=-1;
-const previewSizes=[320,400,480,560,640,760],initialPreviewQuality=4;
+let previewPending=false,previewRevision=0,workerPreview=true;
+const captureStatus=$('captureStatus');
+const previewSizes=[320,400,480,560,640,760];
+const initialPreviewQuality=matchMedia('(pointer:coarse)').matches?2:4;
 let previewQuality=initialPreviewQuality,previewCost=0,slowFrames=0,fastFrames=0;
 const videoCallbacks=typeof video.requestVideoFrameCallback==='function';
 const editing=()=>!!source;
@@ -188,13 +241,15 @@ async function openStudio(id,img=null){
  releaseLastShot();devices.stop();stopPreview();session++;busy=false;active='';source=img;
  state={id,ratio:img?'Original':'9:16',mirror:false,frame:false,note:{...noteDefaults}};
  flash=false;timer=0;screen.hidden=!img;$('countdown').textContent='';$('message').hidden=true;
+ captureStatus.hidden=true;document.body.classList.remove('flashing');
  studio.hidden=false;document.body.classList.add('shooting');selectCamera(id);
+ preparePhotoWorker();
  if(!img)await connect();
 }
 function exitStudio(){
  $('message').innerHTML='';screen.width=screen.height=1;
  close();session++;devices.stop();stopPreview();releaseLastShot();studio.hidden=true;source=null;busy=false;
- document.body.classList.remove('shooting');window.scrollTo(0,previousScroll);
+ document.body.classList.remove('shooting','flashing');window.scrollTo(0,previousScroll);
 }
 function back(){
  exitStudio();if(page==='gallery')gallery();
@@ -211,6 +266,7 @@ function message(html){
 }
 async function connect(manual=null,strict=false){
  let token=++session;stopPreview();busy=false;flash=false;$('countdown').textContent='';
+ captureStatus.hidden=true;document.body.classList.remove('flashing');
  message('<p>Conectando à câmera…</p>');controls();
  try{
   let direction=await devices.start(facing,manual,strict);
@@ -244,14 +300,17 @@ function startPreview(){
  lastPreviewTime=-Infinity;lastVideoTime=-1;redraw();
  function watch(time){
   // Reserva tempo para a interface e a decodificação do vídeo.
-  const interval=Math.max(1000/24,Math.min(1000/12,previewCost*2));
-  if(!sheet.open&&time-lastPreviewTime>=interval&&(videoCallbacks||video.currentTime!==lastVideoTime))redraw();
+  const interval=Math.max(1000/(captureStatus.hidden?24:15),Math.min(1000/12,previewCost*2));
+  if(!sheet.open&&time-lastPreviewTime>=interval&&(videoCallbacks||video.currentTime!==lastVideoTime))schedulePreview();
   videoFrame=videoCallbacks?video.requestVideoFrameCallback(watch):requestAnimationFrame(watch);
  }
  videoFrame=videoCallbacks?video.requestVideoFrameCallback(watch):requestAnimationFrame(watch);
 }
 function redraw(){
- if(previewFrame==null)previewFrame=requestAnimationFrame(renderPreview);
+ previewRevision++;schedulePreview();
+}
+function schedulePreview(){
+ if(previewFrame==null&&(editing()?captureStatus.hidden:!previewPending))previewFrame=requestAnimationFrame(renderPreview);
 }
 function adjustPreview(){
  if(editing()){
@@ -260,19 +319,43 @@ function adjustPreview(){
  }
  redraw();
 }
-function renderPreview(time){
+async function renderPreview(time){
  previewFrame=null;
- if(studio.hidden||(!source&&(screen.hidden||video.readyState<2)))return;
+ if(studio.hidden||(source?!captureStatus.hidden:screen.hidden||video.readyState<2))return;
  const ed=editing(),width=screen.width,height=screen.height,start=performance.now();
- const limit=ed?(editorSettle==null?1080:640):previewSizes[previewQuality];
- render(screen,source||video,state,limit,ed?0:Math.floor(time*9));
+ const processing=!captureStatus.hidden;
+ const limit=ed?(editorSettle==null?1080:640):Math.min(previewSizes[previewQuality],processing?400:760);
+ const seed=ed?0:Math.floor(time*9),videoTime=video.currentTime;
+ const frame=!ed&&workerPreview?filterVideoFrame(video,state,limit,seed):null;
+ if(frame){
+  const token=session,revision=previewRevision;
+  previewPending=true;
+  let bitmap;
+  try{
+   bitmap=await frame;
+   if(token!==session||revision!==previewRevision)return;
+   if(screen.width!==bitmap.width||screen.height!==bitmap.height){
+    screen.width=bitmap.width;screen.height=bitmap.height;
+   }
+   screen.getContext('2d',{alpha:false,willReadFrequently:true}).drawImage(bitmap,0,0);
+  }catch{workerPreview=false;return}
+  finally{
+   bitmap?.close();previewPending=false;
+   if(!workerPreview||token!==session||revision!==previewRevision)schedulePreview();
+  }
+ }else{
+  if(!ed)workerPreview=false;
+  render(screen,source||video,state,limit,seed,!ed);
+ }
  if(!ed){
-  lastPreviewTime=time;lastVideoTime=video.currentTime;
+  lastPreviewTime=time;lastVideoTime=videoTime;
   previewCost=previewCost*.8+(performance.now()-start)*.2;
-  slowFrames=previewCost>16?slowFrames+1:0;
-  fastFrames=previewCost<7?fastFrames+1:0;
-  if(slowFrames>=3&&previewQuality>0){previewQuality--;slowFrames=0}
-  if(fastFrames>=60&&previewQuality<previewSizes.length-1){previewQuality++;fastFrames=0}
+  if(captureStatus.hidden){
+   slowFrames=previewCost>16?slowFrames+1:0;
+   fastFrames=previewCost<7?fastFrames+1:0;
+   if(slowFrames>=3&&previewQuality>0){previewQuality--;slowFrames=0}
+   if(fastFrames>=60&&previewQuality<previewSizes.length-1){previewQuality++;fastFrames=0}
+  }
  }
  if(width!==screen.width||height!==screen.height)fit();
 }
@@ -417,7 +500,7 @@ function releaseLastShot(){
 async function capture(){
  if(busy)return;
  let token=session,ed=editing(),track=devices.current(),torch=false;
- busy=true;$('snap').disabled=true;let out=canvas(),key;
+ busy=true;$('snap').disabled=true;
  try{
   if(!ed){
    for(let i=timer;i>0;i--){$('countdown').textContent=i;await sleep(1000);if(token!==session)return}
@@ -430,25 +513,26 @@ async function capture(){
   }
   if(token!==session)return;
   if(!ed&&video.readyState<2)throw Error('A câmera ainda não está pronta.');
-  const capturedId=state.id;render(out,source||video,state,4096);
+  captureStatus.hidden=false;
+  const capturedId=state.id;
+  const encoded=encodePhoto(source||video,{...state,params:{...state.params},note:{...state.note}});
   document.body.classList.remove('flashing');
-  if(torch){await track.applyConstraints({advanced:[{torch:false}]}).catch(()=>{});torch=false}
-  screen.animate?.([{opacity:.2},{opacity:1}],{duration:240});
-  key=await savePhoto(out,capturedId);
+  if(torch){track.applyConstraints({advanced:[{torch:false}]}).catch(()=>{});torch=false}
+  screen.animate?.([{opacity:.5},{opacity:1}],{duration:140});
+  const photos=await encoded;
+  const key=await savePhoto(photos,capturedId);
   if(token===session&&ed){$('gallery').click();await inspect(key)}
   else if(token===session){
-   const thumb=await readPhoto(key,true);
-   if(token===session){
-    releaseLastShot();lastShotUrl=URL.createObjectURL(thumb);
-    $('roll').innerHTML=`<img alt="" src="${lastShotUrl}">`;
-   }
+   releaseLastShot();lastShotUrl=URL.createObjectURL(photos.thumb);
+   $('roll').innerHTML=`<img alt="" src="${lastShotUrl}">`;
   }
  }catch(e){toast(e.message||'Não foi possível salvar a imagem.')}
  finally{
-  out.width=out.height=1;
   if(torch)track.applyConstraints({advanced:[{torch:false}]}).catch(()=>{});
-  document.body.classList.remove('flashing');
-  if(token===session){busy=false;$('snap').disabled=false;$('countdown').textContent=''}
+  if(token===session){
+   document.body.classList.remove('flashing');captureStatus.hidden=true;
+   busy=false;$('snap').disabled=false;$('countdown').textContent='';redraw();
+  }
  }
 }
 const ua=navigator.userAgent;
@@ -499,13 +583,73 @@ async function openInstall(){
  modal('Instalar Vintage Cam',`${help}<p id="status">${offline}</p>`);
 }
 function status(s){offline=s;if($('status'))$('status').textContent=s}
-if('serviceWorker' in navigator){
- navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(async reg=>{
-  reg.installing?.addEventListener('statechange',e=>{if(e.target.state==='redundant'&&!reg.active)status('Falha no cache. Reabra o app com internet.')});
-  await navigator.serviceWorker.ready;
-  status('Pronto para usar offline neste navegador.');
- }).catch(()=>status('Cache offline indisponível. Abra pelo HTTPS em uma aba própria.'));
-}else status('Este navegador não oferece suporte ao modo offline.');
+async function setupUpdates(){
+ const workers=navigator.serviceWorker;
+ const banner=$('updateBanner'),apply=$('applyUpdate'),watched=new WeakSet();
+ let registration,checking=false,changed=false,activationTimer;
+ let controller=workers.controller;
+ const waiting=()=>registration?.waiting?.state==='installed'&&registration.active?registration.waiting:null;
+ function showUpdate(){
+  const available=!!(waiting()||changed||activationTimer);
+  if(available&&banner.hidden&&!studio.hidden)toast('Nova versão disponível ao sair do visor.');
+  banner.hidden=!available;
+  apply.disabled=!!activationTimer;
+  apply.textContent=activationTimer?'Atualizando…':'Atualizar agora';
+ }
+ workers.addEventListener('controllerchange',()=>{
+  const next=workers.controller;
+  if(!next||next===controller)return;
+  changed=changed||!!controller;
+  controller=next;
+  if(activationTimer){clearTimeout(activationTimer);location.reload();return}
+  showUpdate();
+ });
+ apply.onclick=()=>{
+  const worker=waiting();
+  if(!worker){if(changed)location.reload();return}
+  function retry(){
+   clearTimeout(activationTimer);activationTimer=null;showUpdate();
+   toast('A atualização demorou. Tente novamente.');
+  }
+  activationTimer=setTimeout(retry,10000);
+  showUpdate();
+  try{worker.postMessage('ACTIVATE_UPDATE')}catch{retry()}
+ };
+ try{
+  registration=await workers.register('./sw.js',{updateViaCache:'none'});
+ }catch{
+  status('Cache offline indisponível. Abra pelo HTTPS em uma aba própria.');
+  return;
+ }
+ function watchInstall(){
+  const worker=registration.installing;
+  if(!worker||watched.has(worker))return;
+  watched.add(worker);
+  worker.addEventListener('statechange',()=>{
+   if(worker.state==='redundant'&&!registration.active)status('Falha no cache. Reabra o app com internet.');
+   showUpdate();
+  });
+ }
+ async function checkUpdate(){
+  if(checking||document.hidden||navigator.onLine===false)return;
+  checking=true;
+  try{await registration.update()}catch{
+   // Uma falha de rede ou de instalação mantém a versão disponível.
+  }finally{
+   checking=false;watchInstall();showUpdate();
+  }
+ }
+ registration.addEventListener('updatefound',watchInstall);
+ watchInstall();showUpdate();checkUpdate();
+ document.addEventListener('visibilitychange',checkUpdate);
+ window.addEventListener('focus',checkUpdate);
+ window.addEventListener('online',checkUpdate);
+ window.addEventListener('pageshow',event=>{if(event.persisted)checkUpdate()});
+ setInterval(checkUpdate,60000);
+ workers.ready.then(()=>status('Pronto para usar offline neste navegador.'));
+}
+if('serviceWorker' in navigator)setupUpdates();
+else status('Este navegador não oferece suporte ao modo offline.');
 $('settings').onclick=()=>{
  modal('Configurações',`<div class="choices">
  <button class="choice" id="try">${icon('add')}<span>Testar uma foto<small>Importe uma imagem e compare os presets.</small></span></button>

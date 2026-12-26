@@ -9,8 +9,9 @@
 body,h1,h2,h3,p{margin:0}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) var(--safe) env(safe-area-inset-left)}
 [hidden]{display:none!important}
+html,dialog,#studio,.strip,#film{touch-action:pan-x pan-y}
 button,input{font:inherit;color:inherit}
-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;cursor:pointer;border:0;padding:0;touch-action:manipulation;font-size:14px;font-weight:700;transition:background .16s,transform .15s}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;cursor:pointer;border:0;padding:0;touch-action:pan-x pan-y;font-size:14px;font-weight:700;transition:background .16s,transform .15s}
 button:active{transform:scale(.97)}
 button:disabled{opacity:.48;cursor:default}
 button:focus-visible,input:focus-visible{outline:3px solid #e96933;outline-offset:2px}
@@ -36,6 +37,8 @@ nav button.active,.primary,.pill.active{color:#fffdf5;background:var(--ink);bord
 #installAction{padding:0 12px}
 #dismissInstall{width:44px;height:44px;border-radius:50%}
 #dismissInstall .ico{width:17px;height:17px}
+#updateBanner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:16px;padding:10px 12px;border:1px solid #da8256;border-radius:16px;background:#f5dcc5}
+#applyUpdate{padding:0 12px}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;line-height:1.15;letter-spacing:-.04em}
 h1{font-size:clamp(26px,2.6vw,36px)}
 h2{font-size:25px}
@@ -101,6 +104,8 @@ dialog::backdrop{background:#121b19a1;backdrop-filter:blur(4px)}
 small{display:block;font:400 13px DM,sans-serif;color:#6c6154;margin-top:3px}
 .chosen{background:#f5dcc5!important;box-shadow:inset 0 0 0 1px #da8256}
 .full,#sample{display:block;max-width:100%;max-height:60vh;margin:0 auto 16px;border-radius:8px}
+.photoPreview{display:grid;place-items:center;overflow:hidden;margin:0 0 16px;border-radius:8px;touch-action:none;user-select:none}
+.photoPreview .full{margin:0}
 #sample{max-height:25vh;box-shadow:0 4px 15px #543b1d20}
 .text{display:block;font-weight:bold}
 .text input{display:block;width:100%;padding:12px;background:white;border:1px solid var(--line);border-radius:12px;margin:6px 0 12px;font-weight:400}
@@ -125,6 +130,7 @@ small{display:block;font:400 13px DM,sans-serif;color:#6c6154;margin-top:3px}
 #message>.ico{width:36px;height:36px}
 #message p{margin:10px 0 15px}#message button{margin:3px;color:var(--ink)}#message .primary{background:#fff;color:#b73d1e}
 #countdown{position:absolute;font-size:64px;color:white;text-shadow:0 1px 8px #0008}
+#captureStatus{position:absolute;bottom:10px;padding:8px 14px;border-radius:20px;background:#233b32;color:#fffdf5;font-size:14px;pointer-events:none}
 #desk{display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
 .strip,#triggers,#panel{border-radius:26px;background:#fffaf1b8;padding:6px 10px;gap:3px}
 .strip button{width:min(11vw,46px);height:min(11vw,42px);border-radius:50px;font-size:13px}

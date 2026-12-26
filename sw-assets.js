@@ -1,6 +1,6 @@
 // Gerado por node scripts/update-cache.mjs.
 self.vintageShell={
- "version": "3f76c67c5a7ce17d4202",
+ "version": "1b32dbae5db5de256d09",
  "files": [
   "./app.js",
   "./devices.js",
@@ -45,6 +45,8 @@ self.vintageShell={
   "./index.html",
   "./logo.svg",
   "./manifest.webmanifest",
+  "./photo-worker.js",
+  "./photo.js",
   "./presets.js",
   "./render.js",
   "./style.css"

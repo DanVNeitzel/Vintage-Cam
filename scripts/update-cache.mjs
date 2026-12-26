@@ -5,7 +5,7 @@ import {cameras} from '../presets.js';
 const root=new URL('../',import.meta.url);
 const core=[
  'index.html','manifest.webmanifest','style.css','app.js','render.js',
- 'icons.js','presets.js','devices.js','logo.svg','grain.svg','images/demo.jpg'
+ 'icons.js','presets.js','devices.js','photo.js','photo-worker.js','logo.svg','grain.svg','images/demo.jpg'
 ];
 const manifest=JSON.parse(await readFile(new URL('manifest.webmanifest',root),'utf8'));
 const css=await readFile(new URL('style.css',root),'utf8');
