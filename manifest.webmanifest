@@ -1,0 +1,4 @@
+{
+ "id":"./","start_url":"./","scope":"./","name":"Vintage Cam","short_name":"Vintage Cam","lang":"pt-BR","display":"standalone","background_color":"#faf7ef","theme_color":"#faf7ef","description":"26 câmeras e edição de fotos offline.","categories":["photo","utilities"],
+ "icons":[{"src":"icon-192.png","type":"image/png","sizes":"192x192"},{"src":"icon-512.png","type":"image/png","sizes":"512x512","purpose":"any maskable"}]
+}
